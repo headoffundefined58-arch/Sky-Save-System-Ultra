@@ -173,36 +173,33 @@ namespace S3U
 					return;
 				}
 				++a_report.cellsAttached;
-				a_cell->ForEachReference([&a_report](RE::TESObjectREFR* a_ref) {
-					if (!a_ref) {
-						return RE::BSContainer::ForEachResult::kContinue;
-					}
-					++a_report.refs;
+			a_cell->ForEachReference([&a_report](RE::TESObjectREFR& a_ref) {
+				++a_report.refs;
 
-					// A reference whose base object no longer resolves is the
-					// fingerprint of a removed plugin: the changeform survived,
-					// the thing it was an instance of did not.  Nothing in the
-					// engine is allowed to dereference this; counting it is what
-					// turns "random crash in a cell" into a number.
-					if (a_ref->GetBaseObject() == nullptr) {
-						++a_report.nullBaseRefs;
-					}
+				// A reference whose base object no longer resolves is the
+				// fingerprint of a removed plugin: the changeform survived,
+				// the thing it was an instance of did not.  Nothing in the
+				// engine is allowed to dereference this; counting it is what
+				// turns "random crash in a cell" into a number.
+				if (a_ref.GetBaseObject() == nullptr) {
+					++a_report.nullBaseRefs;
+				}
 
-					const bool deleted = a_ref->IsDeleted() || a_ref->IsMarkedForDeletion();
-					if (deleted) {
-						++a_report.deletedRefs;
-					} else if (a_ref->IsDisabled()) {
-						// Disabled but never deleted: the ChangeForm stays in the
-						// save forever.  This is the single largest source of
-						// bloat in a long playthrough.
-						++a_report.disabledRefs;
-					}
+				const bool deleted = a_ref.IsDeleted() || a_ref.IsMarkedForDeletion();
+				if (deleted) {
+					++a_report.deletedRefs;
+				} else if (a_ref.IsDisabled()) {
+					// Disabled but never deleted: the ChangeForm stays in the
+					// save forever.  This is the single largest source of
+					// bloat in a long playthrough.
+					++a_report.disabledRefs;
+				}
 
-					if (a_ref->IsDynamicForm()) {
-						++a_report.dynamicRefs;
-					}
-					return RE::BSContainer::ForEachResult::kContinue;
-				});
+				if (a_ref.IsDynamicForm()) {
+					++a_report.dynamicRefs;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
 			};
 
 			// IMPORTANT: on Skyrim, cells are NOT in
