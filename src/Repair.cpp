@@ -99,10 +99,10 @@ namespace S3U::Repair
 				if (!a_cell || !a_cell->IsAttached()) {
 					return;
 				}
-				a_cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
-					inspect(a_ref);
-					return RE::BSContainer::ForEachResult::kContinue;
-				});
+			a_cell->ForEachReference([&](RE::TESObjectREFR& a_ref) {
+				inspect(&a_ref);
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
 			};
 
 			for (std::uint32_t i = 0; i < dh->interiorCells.size(); ++i) {
