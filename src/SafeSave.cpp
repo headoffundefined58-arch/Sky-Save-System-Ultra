@@ -48,7 +48,14 @@ namespace S3U::SafeSave
 			std::uint32_t,
 			const char*);
 
-		REL::Relocation<SaveImpl_t> s_originalSaveImpl;
+		// write_call returns the original callee address, not an ID.  Keep it
+		// as a plain address and cast only at the call boundary.
+		std::uintptr_t s_originalSaveImpl{ 0 };
+
+		SaveImpl_t OriginalSaveImpl()
+		{
+			return reinterpret_cast<SaveImpl_t>(s_originalSaveImpl);
+		}
 
 		std::string ToLower(std::string_view a_text)
 		{
@@ -464,8 +471,15 @@ namespace S3U::SafeSave
 					++s_status.savesSeen;
 				}
 
-				if (!Ini::Get().safeSaveEnabled || s_originalSaveImpl.get() == nullptr) {
-					return s_originalSaveImpl(a_manager, a_deviceID, a_outputStats, a_fileName);
+				const auto original = OriginalSaveImpl();
+				if (original == nullptr) {
+					// The hook cannot be installed without a valid original
+					// target, but fail closed instead of calling a null pointer.
+					RecordBlock({ "安全保存未正确安装，已阻止本次保存" });
+					return false;
+				}
+				if (!Ini::Get().safeSaveEnabled) {
+					return original(a_manager, a_deviceID, a_outputStats, a_fileName);
 				}
 
 				auto reasons = UnsafeReasons();
@@ -493,7 +507,7 @@ namespace S3U::SafeSave
 				spdlog::info("[SafeSave] redirect save '{}' -> '{}'",
 					a_fileName ? a_fileName : "(null)", finalName);
 
-				const bool ok = s_originalSaveImpl(a_manager, a_deviceID, a_outputStats, finalName);
+				const bool ok = original(a_manager, a_deviceID, a_outputStats, finalName);
 				if (ok) {
 					RecordSuccess(finalName);
 				}
@@ -543,7 +557,10 @@ namespace S3U::SafeSave
 		try {
 			SKSE::AllocTrampoline(14);
 			REL::Relocation<std::uintptr_t> callSite{ RE::Offset::BGSSaveLoadManager::Save };
-			s_originalSaveImpl = callSite.write_call<5>(&Thunk);
+			// CommonLibSSE-NG v3.x moved call patching onto the global
+			// trampoline; REL::Relocation no longer has write_call().
+			s_originalSaveImpl =
+				SKSE::GetTrampoline().write_call<5>(callSite.address(), &Thunk);
 
 			std::lock_guard lock(s_statusLock);
 			s_status.installed = true;
