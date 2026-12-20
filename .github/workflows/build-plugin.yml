@@ -221,5 +221,5 @@ jobs:
           done
           cd ..
           ls -la ./*.zip
-          gh release upload plugin-latest ./*.zip --clobber 2>/dev/null || \
-          gh release create plugin-latest ./*.zip --title "SSS-Ultra SKSE plugin (latest)" --generate-notes
+          gh release upload plugin-latest ./*.zip --clobber -R "$GITHUB_REPOSITORY" 2>/dev/null || \
+          gh release create plugin-latest ./*.zip --title "SSS-Ultra SKSE plugin (latest)" --generate-notes -R "$GITHUB_REPOSITORY"
