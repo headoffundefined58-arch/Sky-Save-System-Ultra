@@ -43,7 +43,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
+#include <numeric>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -256,41 +259,110 @@ namespace doctor
 			return spans;
 		}
 
-		// DP: pick one substitute name per hole so total byte length == target.
-		// Each hole has its own pool (keeps full/light classification intact).
-		std::vector<std::string> PickNames(const std::vector<std::vector<std::string>>& a_pools,
-			std::size_t a_target)
+		// Pick one DISTINCT substitute name per hole.  Constraints:
+		//   1. total name byte length == a_target (table layout/FLT offsets stay valid);
+		//   2. a name may be used at most once across the whole plugin table -
+		//      neither for two holes nor for a slot that already carries it.
+		// The previous DP only tracked the running length and happily reused
+		// the same name dozens of times (e.g. fnis.esp in 42 slots), which
+		// corrupted FormID -> plugin mapping.  A bounded depth-first search
+		// with an explicit `reserved` set guarantees uniqueness.  Returning an
+		// empty vector means "no safe repair exists"; the caller must FAIL
+		// rather than write a half-correct table.
+		std::vector<std::string> PickNames(
+			const std::vector<std::vector<std::string>>& a_pools,
+			std::size_t a_target,
+			const std::set<std::string>& a_reserved)
 		{
-			using Combo = std::vector<std::string>;
-			std::map<std::size_t, Combo> dp;
-			dp[0] = {};
-
-			std::size_t idx = 0;
-			for (const auto& pool : a_pools) {
-				if (pool.empty()) {
-					return {};
-				}
-				std::vector<std::string> rotated = pool;
-				std::rotate(rotated.begin(), rotated.begin() + (idx % rotated.size()), rotated.end());
-
-				std::map<std::size_t, Combo> next;
-				for (const auto& [sum, combo] : dp) {
-					for (const auto& name : rotated) {
-						const auto t = sum + name.size();
-						if (t <= a_target && next.find(t) == next.end()) {
-							next[t] = combo;
-							next[t].push_back(name);
-						}
-					}
-				}
-				dp = std::move(next);
-				if (dp.empty()) {
-					return {};
-				}
-				++idx;
+			const std::size_t n = a_pools.size();
+			if (n == 0) {
+				return {};
 			}
-			auto it = dp.find(a_target);
-			return it == dp.end() ? std::vector<std::string>{} : it->second;
+
+			std::vector<std::vector<std::string>> pools;
+			pools.reserve(n);
+			for (const auto& pool : a_pools) {
+				std::vector<std::string> p;
+				std::set<std::string> seen;
+				for (const auto& name : pool) {
+					if (name.empty() || name.size() > a_target) {
+						continue;
+					}
+					const auto lname = ToLower(name);
+					if (a_reserved.count(lname) != 0 || seen.count(lname) != 0) {
+						continue;
+					}
+					seen.insert(lname);
+					p.push_back(name);
+				}
+				if (p.empty()) {
+					return {};
+				}
+				pools.push_back(std::move(p));
+			}
+
+			// Most constrained holes first - this drastically prunes the search.
+			std::vector<std::size_t> order(n);
+			std::iota(order.begin(), order.end(), std::size_t{ 0 });
+			std::sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y) {
+				return pools[x].size() < pools[y].size();
+			});
+
+			std::vector<std::size_t> minRem(n + 1, 0), maxRem(n + 1, 0);
+			for (std::size_t k = n; k-- > 0;) {
+				std::size_t lo = pools[order[k]].front().size();
+				std::size_t hi = lo;
+				for (const auto& name : pools[order[k]]) {
+					lo = std::min(lo, name.size());
+					hi = std::max(hi, name.size());
+				}
+				minRem[k] = minRem[k + 1] + lo;
+				maxRem[k] = maxRem[k + 1] + hi;
+			}
+			if (a_target < minRem[0] || a_target > maxRem[0]) {
+				return {};
+			}
+
+			std::vector<std::string> chosen(n);
+			std::set<std::string> used = a_reserved;
+			std::size_t nodes = 0;
+			constexpr std::size_t kMaxNodes = 2000000;
+
+			std::function<bool(std::size_t, std::size_t)> dfs =
+				[&](std::size_t depth, std::size_t sum) -> bool {
+				if (++nodes > kMaxNodes) {
+					return false;
+				}
+				if (depth == n) {
+					return sum == a_target;
+				}
+				if (sum + minRem[depth] > a_target || sum + maxRem[depth] < a_target) {
+					return false;
+				}
+				const std::size_t hole = order[depth];
+				for (const auto& name : pools[hole]) {
+					const std::size_t len = name.size();
+					if (sum + len > a_target) {
+						continue;
+					}
+					const auto lname = ToLower(name);
+					if (used.count(lname) != 0) {
+						continue;
+					}
+					used.insert(lname);
+					chosen[hole] = name;
+					if (dfs(depth + 1, sum + len)) {
+						return true;
+					}
+					used.erase(lname);
+				}
+				return false;
+			};
+
+			if (!dfs(0, 0)) {
+				return {};
+			}
+			return chosen;
 		}
 	}
 
@@ -338,14 +410,8 @@ namespace doctor
 			oldTotal += h.name.size();
 		}
 
-		// Build the current-name set and per-class pools.
-		auto curSet = [&] {
-			std::vector<std::string> v;
-			for (const auto& c : a_current) {
-				v.push_back(ToLower(c));
-			}
-			return v;
-		}();
+		// A hole's class (full/light) decides how the engine interprets the
+		// FormID high byte, so the substitute must preserve that class.
 		auto fullSet = [&] {
 			std::vector<std::string> v;
 			for (const auto& c : a_save.fullPlugins) {
@@ -353,28 +419,40 @@ namespace doctor
 			}
 			return v;
 		}();
-		auto lightSet = [&] {
-			std::vector<std::string> v;
-			for (const auto& c : a_save.lightPlugins) {
-				v.push_back(ToLower(c));
-			}
-			return v;
-		}();
 
-		std::vector<std::string> fullPool;
-		for (const auto& c : a_current) {
-			const auto lc = ToLower(c);
-			if (std::find(curSet.begin(), curSet.end(), lc) != curSet.end() &&
-				std::find(fullSet.begin(), fullSet.end(), lc) != fullSet.end()) {
-				fullPool.push_back(c);
+		// A name already present in the save must NEVER be reused: two slots
+		// claiming the same plugin is exactly how fnis.esp ended up in 42
+		// slots.  Only genuinely new plugins (loaded now, absent from the
+		// save) are eligible substitutes.
+		std::set<std::string> reserved;
+		for (const auto& s : fullSpans) {
+			if (!isMissing(s.name)) {
+				reserved.insert(ToLower(s.name));
 			}
 		}
-		std::vector<std::string> lightPool;
+		for (const auto& s : lightSpans) {
+			if (!isMissing(s.name)) {
+				reserved.insert(ToLower(s.name));
+			}
+		}
+
+		std::vector<std::string> newFull, newLight;
 		for (const auto& c : a_current) {
 			const auto lc = ToLower(c);
-			if (std::find(curSet.begin(), curSet.end(), lc) != curSet.end() &&
-				std::find(lightSet.begin(), lightSet.end(), lc) != lightSet.end()) {
-				lightPool.push_back(c);
+			if (reserved.count(lc) != 0) {
+				continue;
+			}
+			const bool isEsm = lc.size() >= 4 && lc.compare(lc.size() - 4, 4, ".esm") == 0;
+			const bool isEsl = lc.size() >= 4 && lc.compare(lc.size() - 4, 4, ".esl") == 0;
+			if (isEsm) {
+				newFull.push_back(c);
+			} else if (isEsl) {
+				newLight.push_back(c);
+			} else {
+				// .esp may be full or ESL-compacted: offer to both pools and
+				// let PickNames' uniqueness check prevent cross-class reuse.
+				newFull.push_back(c);
+				newLight.push_back(c);
 			}
 		}
 
@@ -382,12 +460,13 @@ namespace doctor
 		for (const auto& h : holes) {
 			const auto lh = ToLower(h.name);
 			const bool inFull = std::find(fullSet.begin(), fullSet.end(), lh) != fullSet.end();
-			pools.push_back(inFull ? fullPool : lightPool);
+			pools.push_back(inFull ? newFull : newLight);
 		}
 
-		const auto replacements = PickNames(pools, oldTotal);
-		if (replacements.empty()) {
-			throw std::runtime_error("no substitute combination sums to the required length");
+		const auto replacements = PickNames(pools, oldTotal, reserved);
+		if (replacements.empty() || replacements.size() != holes.size()) {
+			throw std::runtime_error(
+				"no safe substitute combination (unique + length-preserving); save left untouched");
 		}
 
 		// Rebuild the table byte range in place.
@@ -435,6 +514,33 @@ namespace doctor
 			throw std::runtime_error("body length drift");
 		}
 		return newBody;
+	}
+
+	// Regression test for the duplicate-substitute bug that wrote fnis.esp
+	// into 42 plugin slots.  Verifies both uniqueness and fail-closed behaviour.
+	inline bool SelfTestPickNames()
+	{
+		const std::set<std::string> reserved{ "skyui_se.esp", "mcmhelper.esp" };
+		const std::vector<std::vector<std::string>> pools{
+			{ "aaaaaaa.esp", "bbbbbbb.esp" },
+			{ "aaaaaaa.esp", "ccccccc.esp" },
+			{ "aaaaaaa.esp", "ddddddd.esp" },
+		};
+		const auto r = PickNames(pools, 11 * 3, reserved);
+		if (r.size() != 3) {
+			return false;
+		}
+		std::set<std::string> seen;
+		for (const auto& n : r) {
+			if (!seen.insert(n).second) {
+				return false;
+			}
+		}
+		// Only one distinct name for two holes must FAIL (never reuse it).
+		const std::vector<std::vector<std::string>> degenerate{
+			{ "xxxxxxxx.esp" }, { "xxxxxxxx.esp" },
+		};
+		return PickNames(degenerate, 12 * 2, reserved).empty();
 	}
 
 	// -------------------------------------------------------------------------

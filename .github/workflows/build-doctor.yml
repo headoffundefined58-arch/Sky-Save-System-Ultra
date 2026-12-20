@@ -46,4 +46,8 @@ jobs:
           files: build/Release/SSS-Ultra-SaveDoctor.exe
           body: |
             Auto-built from `doctor/` on every push to main.
-            Fix: no longer deletes the `.skse` co-save (SkyUI MCM registrations).
+            Fixes:
+            - never deletes the `.skse` co-save (SkyUI MCM registrations)
+            - substitutes are UNIQUE: no more `fnis.esp` in 42 slots
+            - fails closed when no safe substitute exists (save left untouched)
+            - keeps a one-time `<save>.SSS-Ultra.bak` safety copy

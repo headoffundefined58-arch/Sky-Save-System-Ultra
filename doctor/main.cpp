@@ -18,9 +18,10 @@
 //                                     The DLL polls this; on "OK" it reloads.
 //
 // The repair is in-place and atomic: we write to a temp file, then rename over
-// the original.  The original .ess is NOT backed up (user chose direct replace),
-// but the write is crash-safe: rename is atomic on NTFS, so a failed run can
-// never leave a half-written save.
+// the original.  Before the FIRST repair of a save we keep a one-time safety
+// copy at <save>.SSS-Ultra.bak; it is never overwritten on later runs, so a
+// damaged file can always be rolled back.  The write itself is crash-safe:
+// rename is atomic on NTFS, so a failed run can never leave a half-written save.
 // -----------------------------------------------------------------------------
 #include <atomic>
 #include <chrono>
@@ -52,6 +53,18 @@ namespace
 		if (out.is_open()) {
 			out << a_text;
 			out.flush();
+		}
+	}
+
+	// Keep one safety copy of the ORIGINAL .ess before the first repair.
+	// Never overwrite it on later runs: a later "repair" may already be
+	// operating on a damaged file, and the user must always have a way back.
+	void BackupOriginal(const fs::path& a_save)
+	{
+		std::error_code ec;
+		const auto bak = fs::path(a_save.string() + ".SSS-Ultra.bak");
+		if (!fs::exists(bak, ec)) {
+			fs::copy_file(a_save, bak, fs::copy_options::overwrite_existing, ec);
 		}
 	}
 
@@ -138,7 +151,12 @@ int main(int a_argc, char** a_argv)
 				std::fprintf(stderr, "SELFTEST FAIL: round-trip mismatch\n");
 				return 1;
 			}
-			std::printf("SELFTEST OK: %zu -> %zu -> %zu bytes\n", data.size(), c.size(), d.size());
+			if (!doctor::SelfTestPickNames()) {
+				std::fprintf(stderr, "SELFTEST FAIL: substitute uniqueness regression\n");
+				return 1;
+			}
+			std::printf("SELFTEST OK: %zu -> %zu -> %zu bytes + uniqueness\n",
+				data.size(), c.size(), d.size());
 			return 0;
 		}
 
@@ -188,6 +206,7 @@ int main(int a_argc, char** a_argv)
 				std::printf("  %s -> %s\n", c.from.c_str(), c.to.c_str());
 			}
 			// Atomic replace: write temp, rename over original.
+			BackupOriginal(save);
 			const auto tmp = save.string() + ".SSS-Ultra.tmp";
 			doctor::BuildWithBody(s, newBody, tmp);
 			fs::rename(tmp, save);
@@ -228,6 +247,7 @@ int main(int a_argc, char** a_argv)
 					}
 					std::vector<doctor::Substitution> log;
 					auto newBody = doctor::Substitute(save, current, missing, log);
+					BackupOriginal(e.path());
 					const auto tmp = e.path().string() + ".SSS-Ultra.tmp";
 					doctor::BuildWithBody(save, newBody, tmp);
 					fs::rename(tmp, e.path());
@@ -318,6 +338,7 @@ int main(int a_argc, char** a_argv)
 		auto newBody = doctor::Substitute(save, current, missing, log);
 
 		// Write temp + atomic rename over the original.
+		BackupOriginal(savePath);
 		const auto tmp = savePath.string() + ".SSS-Ultra.tmp";
 		doctor::BuildWithBody(save, newBody, tmp);
 		fs::rename(tmp, savePath);
