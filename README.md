@@ -1,11 +1,17 @@
 # SkySaveSystemUltra (SSS-Ultra)
 
 An SKSE plugin for Skyrim that hardens the save/load system: it classifies
-saves, repairs saves that reference removed plugins (missing masters), and keeps
-load-order state consistent across sessions. A companion standalone repair tool
-(`SSS-Ultra-SaveDoctor.exe`) fixes a broken `.ess` on the raw file layer before
-the engine ever parses it, so a save referencing uninstalled mods no longer
-triggers the "The following content is missing" dialog.
+saves, repairs saves that reference removed plugins (missing masters), keeps
+load-order state consistent across sessions, and now adds **SafeSave** —
+manual/quick saves are redirected to new numbered slots instead of overwriting
+old ones, and saves are refused during unsafe moments (combat, nearby enemies,
+NPC scenes, bleedout, lab-style paired animations, menus, movement, post-load
+cooldown). Auto saves rotate through three dedicated AUTO slots.
+
+A companion standalone repair tool (`SSS-Ultra-SaveDoctor.exe`) fixes a broken
+`.ess` on the raw file layer before the engine ever parses it, so a save
+referencing uninstalled mods no longer triggers the "The following content is
+missing" dialog.
 
 ## Runtime support
 
@@ -39,30 +45,27 @@ SE and AE, **two separate binaries are shipped** (see *Building* below).
 
 ## Dependencies (external, not vendored)
 
-The build expects two dependencies on fixed local paths (mirroring the
-`maintainer`'s machine). Point them at your own clones if you prefer different
-locations — the paths live at the top of `CMakeLists.txt`
-(`add_subdirectory("D:/dev/CommonLibSSE-NG" ...)`) and
-`CMAKE_PREFIX_PATH "D:/dev/deps"`.
+Locally the build expects two dependencies on fixed paths (mirroring the
+maintainer's machine). CI instead checks out a pinned CommonLibSSE-NG ref into
+`external/CommonLibSSE-NG` and installs static spdlog/rapidcsv through vcpkg.
 
-1. **CommonLibSSE-NG** — clone a recent version to `D:/dev/CommonLibSSE-NG`.
-   ```bat
-   git clone https://github.com/CharmedBaryon/CommonLibSSE-NG.git D:/dev/CommonLibSSE-NG
-   ```
-2. **spdlog** (header-only) — make it discoverable under `D:/dev/deps`
-   (e.g. `D:/dev/deps/spdlog`). The build adds `D:/dev/deps` to
-   `CMAKE_PREFIX_PATH`.
+1. **CommonLibSSE-NG** — clone to `D:/dev/CommonLibSSE-NG` for local builds.
+   The pinned CI ref is `v3.6.0`; changing it changes the REL::ID set and must be
+   validated against the target machine's Address Library.
+2. **spdlog** — make it discoverable under `D:/dev/deps`.
 
 ## Building
 
-The reverse-engineered engine structs (`TES`, `TESObjectCELL`,
-`BGSSaveLoadManager`, …) pick their member layout at **compile time** from the
-legacy `SKYRIM_SUPPORT_AE` macro, so a single DLL cannot be struct-correct for
-both runtimes. Two isolated build trees are produced:
+CommonLibSSE-NG's real runtime switch is `ENABLE_SKYRIM_AE`. The old
+`SKYRIM_SUPPORT_AE` macro is a dead macro in NG and is **not** used. Because
+this historical codebase still touches structs with compile-time layouts, two
+isolated build trees are produced:
 
-- `build_se/` → **SE** layout (`ENABLE_SKYRIM_SE=ON`, `ENABLE_SKYRIM_AE=OFF`)
-- `build_ae/` → **AE** layout (`ENABLE_SKYRIM_SE=ON`, `ENABLE_SKYRIM_AE=ON`,
-  which also defines `SKYRIM_SUPPORT_AE=1`)
+- `build_se/` → SE layout (`ENABLE_SKYRIM_SE=ON`, `ENABLE_SKYRIM_AE=OFF`)
+- `build_ae/` → AE layout (`ENABLE_SKYRIM_SE=ON`, `ENABLE_SKYRIM_AE=ON`)
+
+CI workflow: `.github/workflows/build-plugin.yml` (SKSE DLL, SE + AE) and
+`.github/workflows/build-doctor.yml` (standalone repair exe).
 
 ### Option A — one shot (both trees)
 
@@ -74,13 +77,13 @@ python build_all.py
 
 ```bat
 :: AE
-cmake -S . -B build_ae -G "Visual Studio 17 2022" -A x64 ^
+cmake -S . -B build_ae -A x64 ^
   -DENABLE_SKYRIM_SE=ON -DENABLE_SKYRIM_AE=ON -DENABLE_SKYRIM_VR=OFF ^
   -DBUILD_TESTS=OFF -DSKSE_SUPPORT_XBYAK=OFF
 cmake --build build_ae --config Release
 
 :: SE
-cmake -S . -B build_se -G "Visual Studio 17 2022" -A x64 ^
+cmake -S . -B build_se -A x64 ^
   -DENABLE_SKYRIM_SE=ON -DENABLE_SKYRIM_AE=OFF -DENABLE_SKYRIM_VR=OFF ^
   -DBUILD_TESTS=OFF -DSKSE_SUPPORT_XBYAK=OFF
 cmake --build build_se --config Release

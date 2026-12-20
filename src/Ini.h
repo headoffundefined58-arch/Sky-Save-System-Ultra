@@ -111,6 +111,34 @@ namespace S3U
 		// Show the explicit "save now, then reload this save" message box and
 		// HUD lines when a verified repair happened.
 		bool repairPrompt{ true };
+
+		// ---- SafeSave (no-overwrite + safe-time save gate) -----------------
+		// Core feature: every manual/quick save is redirected to a new
+		// numbered SSS-Ultra slot; the engine writes .ess + .skse together.
+		// Auto saves rotate through three SSS-Ultra-AutoN slots.  An unsafe
+		// moment blocks the write instead of producing a risky save.
+		bool safeSaveEnabled{ true };
+
+		// Seconds after a load/new game during which saving is refused.
+		std::int32_t postLoadCooldown{ 30 };
+
+		// Individual unsafe-state gates.  Conservative defaults: all on.
+		bool blockCombat{ true };
+		bool blockNearbyEnemies{ true };
+		bool blockBleedout{ true };
+		bool blockScenes{ true };
+		bool blockMenus{ true };
+		bool blockMovement{ true };
+
+		// 0 = unlimited manual slots.  When the cap is reached the save is
+		// refused; old slots are never overwritten or deleted.
+		std::int32_t manualSlotCount{ 20 };
+
+		// AUTO slots are the only intentional rotation.  1..8.
+		std::int32_t autoSlotCount{ 3 };
+
+		// Game-world units around the player used by the hostile scan.
+		std::int32_t enemyRadius{ 2500 };
 		};
 
 		const Settings& Get();

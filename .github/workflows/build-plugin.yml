@@ -1,0 +1,223 @@
+# SkySaveSystemUltra SKSE plugin - cloud build.
+#
+# Local toolchain probe says this machine cannot compile (no cmake / MSVC /
+# SDK / CommonLibSSE-NG), so the authoritative build runs here on windows-latest.
+# CommonLibSSE-NG is checked out at a PINNED ref: changing that ref changes the
+# REL::ID set and can break every user with an older Address Library.
+
+name: build plugin
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PROJECT_TARGET: SkySaveSystemUltra
+  DIST_AE: dist/AE
+  DIST_SE: dist/SE
+  BUILD_AE: build_ae
+  BUILD_SE: build_se
+  CLIB_REF: v3.6.0
+  VCPKG_TRIPLET: x64-windows-static-md
+
+jobs:
+  build_ae:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - name: Checkout pinned CommonLibSSE-NG
+        uses: actions/checkout@v4
+        with:
+          repository: CharmedBaryon/CommonLibSSE-NG
+          ref: ${{ env.CLIB_REF }}
+          path: external/CommonLibSSE-NG
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Verify CommonLibSSE-NG pin
+        shell: bash
+        run: |
+          CLIB_DIR=external/CommonLibSSE-NG
+          cm=$(cat "$CLIB_DIR/CMakeLists.txt")
+          body=$(printf '%s' "$cm" | tr '\n' ' ' | sed -n 's/.*project[[:space:]]*(\([^)]*\)).*/\1/p')
+          ver=$(printf '%s' "$body" | sed -n 's/.*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p')
+          if [ -z "$ver" ]; then
+            echo "::error::Cannot read VERSION from $CLIB_DIR project() block"
+            exit 1
+          fi
+          sha=$(git -C "$CLIB_DIR" rev-parse HEAD)
+          expected="${CLIB_REF#v}"
+          if [ "$ver" != "$expected" ]; then
+            echo "::error::CLib VERSION '$ver' != pinned '$expected' ($CLIB_REF)"
+            exit 1
+          fi
+          echo "### AE build inputs" >> $GITHUB_STEP_SUMMARY
+          echo "- CommonLibSSE-NG $ver ($sha), pin $CLIB_REF" >> $GITHUB_STEP_SUMMARY
+          echo "CLIB_VERSION=$ver" >> $GITHUB_ENV
+
+      - name: Remove conflicting proxy env vars
+        shell: pwsh
+        run: |
+          foreach ($n in 'HTTP_PROXY','http_proxy','HTTPS_PROXY','https_proxy','ALL_PROXY','all_proxy') {
+            if (Test-Path "env:$n") { Remove-Item "env:$n" }
+          }
+
+      - name: Install static dependencies
+        shell: bash
+        run: |
+          "$VCPKG_INSTALLATION_ROOT/vcpkg.exe" install \
+            spdlog:${{ env.VCPKG_TRIPLET }} rapidcsv:${{ env.VCPKG_TRIPLET }} \
+            --triplet ${{ env.VCPKG_TRIPLET }}
+
+      - name: Configure AE
+        run: >
+          cmake -B ${{ env.BUILD_AE }} -S . -A x64
+          -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=${{ env.VCPKG_TRIPLET }}
+          -DENABLE_SKYRIM_SE=OFF -DENABLE_SKYRIM_AE=ON -DENABLE_SKYRIM_VR=OFF
+          -DBUILD_TESTS=OFF -DSKSE_SUPPORT_XBYAK=OFF
+
+      - name: Build AE
+        run: cmake --build ${{ env.BUILD_AE }} --config Release --parallel
+
+      - name: Collect AE artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:DIST_AE/SKSE/Plugins" | Out-Null
+          $dll = Get-ChildItem -Recurse -Filter "$env:PROJECT_TARGET.dll" -Path $env:BUILD_AE | Select-Object -First 1
+          if (-not $dll) { Write-Error "missing $env:PROJECT_TARGET.dll"; Get-ChildItem -Recurse -Include *.dll -Path $env:BUILD_AE | Select-Object FullName; exit 1 }
+          Copy-Item $dll.FullName "$env:DIST_AE/SKSE/Plugins/"
+          $pdb = Get-ChildItem -Recurse -Filter "$env:PROJECT_TARGET.pdb" -Path $env:BUILD_AE | Select-Object -First 1
+          if ($pdb) { Copy-Item $pdb.FullName "$env:DIST_AE/SKSE/Plugins/" }
+          if (Test-Path "config/$env:PROJECT_TARGET.ini") {
+            Copy-Item "config/$env:PROJECT_TARGET.ini" "$env:DIST_AE/SKSE/Plugins/"
+          }
+
+      - name: Verify AE DLL
+        shell: bash
+        run: |
+          python scripts/check_plugin_dll.py "$DIST_AE/SKSE/Plugins/$PROJECT_TARGET.dll"
+          python scripts/list_dependencies.py "$DIST_AE/SKSE/Plugins/$PROJECT_TARGET.dll" --deploy-dir "$DIST_AE/SKSE/Plugins"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkySaveSystemUltra-AE
+          path: ${{ env.DIST_AE }}
+          if-no-files-found: error
+
+  build_se:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - name: Checkout pinned CommonLibSSE-NG
+        uses: actions/checkout@v4
+        with:
+          repository: CharmedBaryon/CommonLibSSE-NG
+          ref: ${{ env.CLIB_REF }}
+          path: external/CommonLibSSE-NG
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Verify CommonLibSSE-NG pin
+        shell: bash
+        run: |
+          CLIB_DIR=external/CommonLibSSE-NG
+          cm=$(cat "$CLIB_DIR/CMakeLists.txt")
+          body=$(printf '%s' "$cm" | tr '\n' ' ' | sed -n 's/.*project[[:space:]]*(\([^)]*\)).*/\1/p')
+          ver=$(printf '%s' "$body" | sed -n 's/.*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p')
+          if [ -z "$ver" ]; then
+            echo "::error::Cannot read VERSION from $CLIB_DIR project() block"
+            exit 1
+          fi
+          sha=$(git -C "$CLIB_DIR" rev-parse HEAD)
+          expected="${CLIB_REF#v}"
+          if [ "$ver" != "$expected" ]; then
+            echo "::error::CLib VERSION '$ver' != pinned '$expected' ($CLIB_REF)"
+            exit 1
+          fi
+          echo "### SE build inputs" >> $GITHUB_STEP_SUMMARY
+          echo "- CommonLibSSE-NG $ver ($sha), pin $CLIB_REF" >> $GITHUB_STEP_SUMMARY
+          echo "CLIB_VERSION=$ver" >> $GITHUB_ENV
+
+      - name: Remove conflicting proxy env vars
+        shell: pwsh
+        run: |
+          foreach ($n in 'HTTP_PROXY','http_proxy','HTTPS_PROXY','https_proxy','ALL_PROXY','all_proxy') {
+            if (Test-Path "env:$n") { Remove-Item "env:$n" }
+          }
+
+      - name: Install static dependencies
+        shell: bash
+        run: |
+          "$VCPKG_INSTALLATION_ROOT/vcpkg.exe" install \
+            spdlog:${{ env.VCPKG_TRIPLET }} rapidcsv:${{ env.VCPKG_TRIPLET }} \
+            --triplet ${{ env.VCPKG_TRIPLET }}
+
+      - name: Configure SE
+        run: >
+          cmake -B ${{ env.BUILD_SE }} -S . -A x64
+          -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=${{ env.VCPKG_TRIPLET }}
+          -DENABLE_SKYRIM_SE=ON -DENABLE_SKYRIM_AE=OFF -DENABLE_SKYRIM_VR=OFF
+          -DBUILD_TESTS=OFF -DSKSE_SUPPORT_XBYAK=OFF
+
+      - name: Build SE
+        run: cmake --build ${{ env.BUILD_SE }} --config Release --parallel
+
+      - name: Collect SE artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:DIST_SE/SKSE/Plugins" | Out-Null
+          $dll = Get-ChildItem -Recurse -Filter "$env:PROJECT_TARGET.dll" -Path $env:BUILD_SE | Select-Object -First 1
+          if (-not $dll) { Write-Error "missing $env:PROJECT_TARGET.dll"; Get-ChildItem -Recurse -Include *.dll -Path $env:BUILD_SE | Select-Object FullName; exit 1 }
+          Copy-Item $dll.FullName "$env:DIST_SE/SKSE/Plugins/"
+          $pdb = Get-ChildItem -Recurse -Filter "$env:PROJECT_TARGET.pdb" -Path $env:BUILD_SE | Select-Object -First 1
+          if ($pdb) { Copy-Item $pdb.FullName "$env:DIST_SE/SKSE/Plugins/" }
+          if (Test-Path "config/$env:PROJECT_TARGET.ini") {
+            Copy-Item "config/$env:PROJECT_TARGET.ini" "$env:DIST_SE/SKSE/Plugins/"
+          }
+
+      - name: Verify SE DLL
+        shell: bash
+        run: |
+          python scripts/check_plugin_dll.py "$DIST_SE/SKSE/Plugins/$PROJECT_TARGET.dll"
+          python scripts/list_dependencies.py "$DIST_SE/SKSE/Plugins/$PROJECT_TARGET.dll" --deploy-dir "$DIST_SE/SKSE/Plugins"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkySaveSystemUltra-SE
+          path: ${{ env.DIST_SE }}
+          if-no-files-found: error
+
+  publish_latest:
+    needs: [build_ae, build_se]
+    if: always() && github.event_name != 'pull_request' && needs.build_ae.result == 'success' && (needs.build_se.result == 'success' || needs.build_se.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Zip and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd artifacts
+          for d in */; do
+            name="${d%/}"
+            (cd "$d" && zip -r "../../${name}.zip" . >/dev/null)
+          done
+          cd ..
+          ls -la ./*.zip
+          gh release upload plugin-latest ./*.zip --clobber 2>/dev/null || \
+          gh release create plugin-latest ./*.zip --title "SSS-Ultra SKSE plugin (latest)" --generate-notes

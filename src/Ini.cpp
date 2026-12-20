@@ -182,13 +182,37 @@ namespace S3U
 				s_settings.repairEnabled = ToBool(value, s_settings.repairEnabled);
 			} else if (key == "bRepairPrompt") {
 				s_settings.repairPrompt = ToBool(value, s_settings.repairPrompt);
+			} else if (key == "bSafeSave") {
+				s_settings.safeSaveEnabled = ToBool(value, s_settings.safeSaveEnabled);
+			} else if (key == "iPostLoadCooldownSeconds") {
+				s_settings.postLoadCooldown = std::max(0, ToInt(value, s_settings.postLoadCooldown));
+			} else if (key == "bBlockCombat") {
+				s_settings.blockCombat = ToBool(value, s_settings.blockCombat);
+			} else if (key == "bBlockNearbyEnemies") {
+				s_settings.blockNearbyEnemies = ToBool(value, s_settings.blockNearbyEnemies);
+			} else if (key == "bBlockBleedout") {
+				s_settings.blockBleedout = ToBool(value, s_settings.blockBleedout);
+			} else if (key == "bBlockScenes") {
+				s_settings.blockScenes = ToBool(value, s_settings.blockScenes);
+			} else if (key == "bBlockMenus") {
+				s_settings.blockMenus = ToBool(value, s_settings.blockMenus);
+			} else if (key == "bBlockMovement") {
+				s_settings.blockMovement = ToBool(value, s_settings.blockMovement);
+			} else if (key == "iManualSlotCount") {
+				s_settings.manualSlotCount = std::max(0, ToInt(value, s_settings.manualSlotCount));
+			} else if (key == "iAutoSlotCount") {
+				s_settings.autoSlotCount = std::clamp(ToInt(value, s_settings.autoSlotCount), 1, 8);
+			} else if (key == "iEnemyRadius") {
+				s_settings.enemyRadius = std::max(0, ToInt(value, s_settings.enemyRadius));
 			}
 		}
 
-		spdlog::info("[3SU] ini: audit={} refs={} notify={} verify={} init={} repair={} prompt={} (no backups, no history)",
+		spdlog::info("[3SU] ini: audit={} refs={} notify={} verify={} init={} repair={} prompt={} safeSave={} manual={} auto={} (no backups, no history)",
 			s_settings.auditOnLoad, s_settings.scanReferences, s_settings.notify,
 			s_settings.guardEnabled, s_settings.initEnabled,
-			s_settings.repairEnabled, s_settings.repairPrompt);
+			s_settings.repairEnabled, s_settings.repairPrompt,
+			s_settings.safeSaveEnabled, s_settings.manualSlotCount,
+			s_settings.autoSlotCount);
 		}
 	}
 }

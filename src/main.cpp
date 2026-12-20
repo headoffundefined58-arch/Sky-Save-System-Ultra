@@ -9,6 +9,7 @@
 #include "Records.h"
 #include "Repair.h"
 #include "RepairPolicy.h"
+#include "SafeSave.h"
 #include "SaveGuard.h"
 #include "SaveDoctor.h"
 #include "Trend.h"
@@ -165,6 +166,20 @@ namespace
 		}
 		if (!vault.note.empty()) {
 			out << "  备注       : " << vault.note << "\n";
+		}
+		out << "\n";
+
+		const auto& safe = S3U::SafeSave::Last();
+		out << "[安全保存 / SafeSave]\n";
+		out << "  状态       : "
+		    << (!safe.installed ? "未安装" : (safe.enabled ? "启用" : "已安装但关闭")) << "\n";
+		out << "  新建安全档 : " << FormatCount(safe.slotsCreated) << "\n";
+		out << "  已拦截保存 : " << FormatCount(safe.savesBlocked) << "\n";
+		if (!safe.lastReason.empty()) {
+			out << "  最近拦截   : " << safe.lastReason << "\n";
+		}
+		if (!safe.note.empty()) {
+			out << "  备注       : " << safe.note << "\n";
 		}
 		out << "\n";
 
@@ -412,6 +427,17 @@ namespace
 					spdlog::error("[3SU] SaveDoctor preflight failed (unknown)");
 				}
 			}
+
+			// SafeSave is independent of the repair switch: this is the core
+			// save-management feature.  Install the Save_Impl gate once the
+			// engine, SKSE trampoline and our ini are all ready.
+			try {
+				S3U::SafeSave::Initialize();
+			} catch (const std::exception& e) {
+				spdlog::error("[3SU] SafeSave install failed: {}", e.what());
+			} catch (...) {
+				spdlog::error("[3SU] SafeSave install failed (unknown)");
+			}
 			break;
 
 		case SKSE::MessagingInterface::kPreLoadGame:
@@ -460,6 +486,12 @@ namespace
 		}
 		break;
 
+		case SKSE::MessagingInterface::kPostLoadGame:
+			// Starts the post-load cooldown: a save made immediately after a
+			// load often captures half-initialised world state.
+			S3U::SafeSave::OnLoaded();
+			break;
+
 		case SKSE::MessagingInterface::kSaveGame:
 			{
 				const char* name = a_msg->dataLen > 0 && a_msg->data ?
@@ -485,6 +517,7 @@ namespace
 		case SKSE::MessagingInterface::kNewGame:
 			s_auditedThisLoad = false;
 			S3U::Vault::Reset();
+			S3U::SafeSave::OnLoaded();
 			break;
 
 		default:

@@ -39,18 +39,22 @@ set(ENABLE_SKYRIM_SE ON CACHE BOOL "" )
 set(ENABLE_SKYRIM_AE ON CACHE BOOL "" )
 set(ENABLE_SKYRIM_VR OFF CACHE BOOL "" )
 
-# CommonLibSSE-NG still has a handful of RE headers (TES, BGSSaveLoadManager,
-# CombatController, InterfaceStrings, TESObjectCELL ...) that pick their member
-# layout from the legacy SKYRIM_SUPPORT_AE macro instead of ENABLE_SKYRIM_AE.
-# Building for AE MUST define it; building for SE MUST NOT, or every engine
-# struct (TES::gridCells, GetCell, ForEachReference ...) silently reads the wrong
-# field.  The two layouts are compile-time, so SE and AE need separate binaries
-# -- a single DLL cannot be struct-correct for both runtimes.
-if(ENABLE_SKYRIM_AE)
-    add_compile_definitions(SKYRIM_SUPPORT_AE=1)
+# SKYRIM_SUPPORT_AE is a dead macro in CommonLibSSE-NG (0 hits in the NG
+# source tree).  The only real switch is ENABLE_SKYRIM_AE, passed by the
+# build script.  Historical code still touches structs with compile-time
+# layouts, so we keep separate SE/AE binaries; never reintroduce the dead
+# macro as a substitute for -DENABLE_SKYRIM_AE=ON.
+#
+# Locally the library lives at D:/dev/CommonLibSSE-NG.  CI checks out the
+# pinned ref into external/CommonLibSSE-NG instead, so prefer that when it
+# exists and keep the old local path as a fallback.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/CommonLibSSE-NG/CMakeLists.txt")
+    set(COMMONLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/CommonLibSSE-NG")
+else()
+    set(COMMONLIB_DIR "D:/dev/CommonLibSSE-NG")
 endif()
 
-add_subdirectory("D:/dev/CommonLibSSE-NG" "${CMAKE_CURRENT_BINARY_DIR}/CommonLibSSE-NG")
+add_subdirectory("${COMMONLIB_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/CommonLibSSE-NG")
 
 add_library(${PROJECT_NAME} SHARED
     src/main.cpp
@@ -72,6 +76,7 @@ add_library(${PROJECT_NAME} SHARED
     src/InitEngine.cpp
     src/Repair.cpp
     src/SaveDoctor.cpp
+    src/SafeSave.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE

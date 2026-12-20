@@ -16,7 +16,7 @@ name shown in the SKSE plugin list ("SkySaveSystemUltra") comes from SKSEPluginI
 import os
 import shutil
 
-SOURCE = r"D:\dev\3SU"
+SOURCE = r"D:\dev\_sssu_work\repo"
 BUILD_SE = os.path.join(SOURCE, "build_se", "Release")
 BUILD_AE = os.path.join(SOURCE, "build_ae", "Release")
 
@@ -33,6 +33,10 @@ ARTEFACTS = ["SkySaveSystemUltra.dll", "SkySaveSystemUltra.pdb"]
 # path is build_ae/doctor/Release (RUNTIME_OUTPUT_DIRECTORY + VS config), not
 # under build_ae/Release like the main DLL.
 EXE_SRC = os.path.join(SOURCE, "build_ae", "doctor", "Release", "SSS-Ultra-SaveDoctor.exe")
+
+# SafeSave settings ship with the plugin.  An existing ini is user config and
+# is never overwritten by deployment.
+INI_SRC = os.path.join(SOURCE, "config", "SkySaveSystemUltra.ini")
 
 SE_NOTE = (
     "这个目录里的 SkySaveSystemUltra.dll 是给【Skyrim SE 1.5.97】用的。\n"
@@ -84,12 +88,20 @@ def main() -> int:
         print(f"missing exe artefact: {EXE_SRC}")
         return 1
 
-    for name in ("SkySaveSystemUltra.ini", "README.txt"):
-        path = os.path.join(MOD_DIR, name) if name.endswith(".txt") else os.path.join(PLUGIN_DIR, name)
-        if os.path.isfile(path):
-            print(f"kept existing {name}")
-        else:
-            print(f"note: {name} not found at {path}")
+    ini_dst = os.path.join(PLUGIN_DIR, "SkySaveSystemUltra.ini")
+    if os.path.isfile(ini_dst):
+        print(f"kept existing SkySaveSystemUltra.ini")
+    elif os.path.isfile(INI_SRC):
+        shutil.copy2(INI_SRC, ini_dst)
+        print(f"copied default ini -> {ini_dst}")
+    else:
+        print(f"note: default ini not found at {INI_SRC}")
+
+    readme = os.path.join(MOD_DIR, "README.txt")
+    if os.path.isfile(readme):
+        print("kept existing README.txt")
+    else:
+        print(f"note: README.txt not found at {readme}")
 
     if locked:
         print(f"\n{len(locked)} file(s) skipped because they are locked by a running game.")
