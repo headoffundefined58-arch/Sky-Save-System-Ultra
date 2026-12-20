@@ -26,6 +26,7 @@ env:
   CLIB_REF: v3.6.0
   VCPKG_TRIPLET: x64-windows-static-md
   VCPKG_ROOT: C:/vcpkg
+  PYTHONIOENCODING: utf-8
 
 jobs:
   build_ae:
