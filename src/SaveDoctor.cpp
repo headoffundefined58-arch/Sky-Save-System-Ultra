@@ -275,11 +275,13 @@ namespace S3U::SaveDoctor
 			return;
 		}
 
-		// Never issue a load while the engine is already loading (the broken
-		// save attempt may still be in flight).  If it is, leave s_reloaded
-		// false so the caller re-arms the poll for the next frame.
-		if (auto* game = RE::BGSSaveLoadGame::GetSingleton()) {
-			if (game->flags.any(RE::BGSSaveLoadGame::Flags::kLoading)) {
+		// Never issue a load while the engine's save/load worker is still
+		// busy (the broken save attempt may still be in flight).  If it is,
+		// leave s_reloaded false so the caller re-arms the poll next frame.
+		// CommonLibSSE-NG v3.x removed BGSSaveLoadGame; the live worker state
+		// is exposed by BGSSaveLoadManager::Thread.
+		if (auto* mgr = RE::BGSSaveLoadManager::GetSingleton()) {
+			if (mgr->unk2B0.isRunnning || mgr->unk2B0.isBusy) {
 				return;
 			}
 		}
